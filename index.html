@@ -1598,7 +1598,7 @@ function card(item, index) {
 
 function render(items) {
   addHide(); addClear();
-  itemsNow = items.filter(x => x && x.title && x.tmdbId);
+  itemsNow = items.filter(x => x && x.title && x.tmdbId && kidsAllowed(x));
   results.innerHTML = itemsNow.map(card).join("");
   $("count").textContent = itemsNow.length + " titles";
   status.hidden = !!itemsNow.length;
@@ -1887,9 +1887,8 @@ async function applyFilter() {
   } catch (e) { status.textContent = "Could not load the filter."; }
 }
 async function surprise() {
-  toast("🎲 Picking something…");
-  try { const t = Math.random() < .6 ? "movie" : "tv", r = await tmdb("/" + t + "/popular", { page: 1 + Math.floor(Math.random() * 15) }), l = (r.results || []).filter(x => x.poster_path);
-    if (l.length) openDetails(normTMDB(l[Math.floor(Math.random() * l.length)], t)); } catch (e) {}
+  const all=await kidsCatalog();
+  if(all.length) openDetails(all[Math.floor(Math.random()*all.length)]);
 }
 /* Profiles + Kids */
 function renderProfiles() {
@@ -1945,51 +1944,58 @@ function v5init() {
   renderProfiles(); setTimeout(checkNew, 6000);
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
 }
-async function loadCatalog(category = "trending") { try{catLayer(category)}catch(e){}
-  if (curProf().kids && !["cartoon","anime","mylist"].includes(category)) category = "cartoon";
-  currentCategory = category;
-  detail.hidden = true; hero.hidden = false;
-  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.kind === category));
-
-  status.hidden = false; status.innerHTML = '<span class="dalli-loading">👑 DALLI💕</span>';
-  try {
-    let items = [];
-    if (category === "trending") {
-      const data = await tmdb("/trending/all/week");
-      items = (data.results || []).map(x => normTMDB(x));
-    } else if (category === "mylist") {
-      items = getList();
-    } else if (category === "famous") {
-      items = await loadFamous();
-    } else if (category === "movies") {
-      const data = await tmdb("/movie/popular");
-      items = (data.results || []).map(x => normTMDB(x, "movie"));
-    } else if (category === "serials") {
-      const data = await tmdb("/tv/popular");
-      items = (data.results || []).map(x => normTMDB(x, "tv"));
-    } else if (category === "hindiserials") {
-      const data = await tmdb("/discover/tv", { with_original_language: "hi", sort_by: "popularity.desc" });
-      items = (data.results || []).map(x => normTMDB(x, "tv"));
-    } else if (category === "pakdrama") {
-      const data = await tmdb("/discover/tv", { with_origin_country: "PK", sort_by: "popularity.desc" });
-      items = (data.results || []).map(x => normTMDB(x, "tv"));
-    } else if (category === "kdrama") {
-      const data = await tmdb("/discover/tv", { with_original_language: "ko", sort_by: "popularity.desc" });
-      items = (data.results || []).map(x => normTMDB(x, "tv"));
-    } else if (category === "anime") {
-      const data = await tmdb("/discover/tv", { with_genres: "16", with_original_language: "ja", sort_by: "popularity.desc" });
-      items = (data.results || []).map(x => normTMDB(x, "tv"));
-    } else if (category === "cartoon") {
-      const data = await tmdb("/discover/tv", { with_genres: "16", sort_by: "popularity.desc" });
-      items = (data.results || []).map(x => normTMDB(x, "tv"));
-    }
-    render(items);
-  } catch (err) {
-    status.textContent = "Failed to load catalog.";
-  }
+// Curated family catalogue: only these titles may appear anywhere.
+const KIDS_TITLES = [
+ ["Bluey","tv","cartoon"],["Peppa Pig","tv","cartoon"],["Tom and Jerry","tv","cartoon"],
+ ["SpongeBob SquarePants","tv","cartoon"],["Teen Titans Go!","tv","cartoon"],
+ ["The Amazing World of Gumball","tv","cartoon"],["Scooby-Doo, Where Are You!","tv","horror"],
+ ["Scooby-Doo! Mystery Incorporated","tv","horror"],["Gravity Falls","tv","horror"],
+ ["Goosebumps","tv","horror"],["The Haunted House","tv","horror"],
+ ["Pokémon","tv","anime"],["Doraemon","tv","anime"],["Digimon Adventure","tv","anime"],
+ ["Beyblade Burst","tv","anime"],["Little Witch Academia","tv","anime"],
+ ["Hamtaro","tv","anime"],["Sailor Moon","tv","anime"],
+ ["My Neighbor Totoro","movie","anime"],["Kiki's Delivery Service","movie","anime"],
+ ["Ponyo","movie","anime"],["Spirited Away","movie","anime"],
+ ["Coraline","movie","horror"],["ParaNorman","movie","horror"],
+ ["Monster House","movie","horror"],["The Nightmare Before Christmas","movie","horror"],
+ ["Hotel Transylvania","movie","horror"],["Scooby-Doo! and the Witch's Ghost","movie","horror"],
+ ["Toy Story","movie","cartoon"],["Finding Nemo","movie","cartoon"],
+ ["The Incredibles","movie","cartoon"],["Frozen","movie","cartoon"],
+ ["Inside Out","movie","cartoon"],["Moana","movie","cartoon"]
+];
+let kidsPromise = null, kidsItems = [];
+function kidsCatalog() {
+  if (!kidsPromise) kidsPromise = Promise.all(KIDS_TITLES.map(async ([name,type,group]) => {
+    try {
+      const r = await tmdb("/search/"+type,{query:name,include_adult:"false"});
+      const norm = x => (x||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+      const x = (r.results||[]).find(v => v.poster_path && !v.adult && norm(v.title||v.name)===norm(name));
+      return x ? {...normTMDB(x,type), kidsGroup:group} : null;
+    } catch(e) { return null; }
+  })).then(rows => { kidsItems=rows.filter(Boolean); return kidsItems; });
+  return kidsPromise;
+}
+function kidsAllowed(item) {
+  return item && kidsItems.some(x=>x.tmdbId==item.tmdbId && x.type===item.type);
+}
+async function loadCatalog(category = "trending") {
+  currentCategory=category;
+  detail.hidden=true; hero.hidden=false;
+  $("resultsSection").hidden=false;
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("active",b.dataset.kind===category));
+  status.hidden=false; status.textContent="Loading kids catalogue…";
+  const all=await kidsCatalog();
+  if(currentCategory!==category)return;
+  let items=all;
+  if(category==="anime") items=all.filter(x=>x.kidsGroup==="anime");
+  if(category==="cartoon") items=all.filter(x=>x.kidsGroup==="cartoon");
+  if(category==="kidshorror") items=all.filter(x=>x.kidsGroup==="horror");
+  if(category==="mylist") items=getList().filter(kidsAllowed);
+  render(items);
+  $("resultsTitle").textContent=category==="kidshorror"?"Kids Horror":category==="anime"?"Kids Anime":category==="cartoon"?"Cartoons":"Kids Selection";
 }
 
-async function openDetails(item) {
+async function openDetails(item) {\n  await kidsCatalog();\n  if(!kidsAllowed(item)){toast("Kids catalogue only");return;}
   selectedItem = item;
   currentSeason = 1;
   currentEpisode = 1;
@@ -2146,7 +2152,7 @@ $("searchInput").oninput = (e) => {
   searchDebounce = setTimeout(async () => {
     try {
       const res = await tmdb("/search/multi", { query: q });
-      const resultsList = (res.results || []).filter(x => x.title || x.name).slice(0, 5);
+      await kidsCatalog();\n      const resultsList = (res.results || []).filter(x => kidsAllowed({tmdbId:x.id,type:x.media_type})).slice(0, 5);
       if (resultsList.length === 0) {
         suggBox.hidden = true;
         return;
@@ -2313,7 +2319,7 @@ function renderServers(item) {
     const url=embedProviders[i].url(type,id,season,episode);
     buttons.forEach((b,j)=>b.classList.toggle("active",i===j));
     iframe.src=url; link.href=url; link.textContent="Open selected player in new tab";
-    $("audioNotice").textContent="Loading "+embedProviders[i].name+". If unavailable, select another server.";
+    $("audioNotice").textContent="Loading "+embedProviders[i].name+". Choose English or Burmese subtitles (if available) in the player settings.";
   }
   embedProviders.forEach((p,i)=>{const b=document.createElement("button");b.type="button";b.className="server";b.textContent=p.name;b.onclick=()=>select(i);buttons.push(b);list.appendChild(b);});
   select(0);
@@ -2592,7 +2598,29 @@ new MutationObserver(() => { clearTimeout(mgW); mgW = setTimeout(mgInit, 80); })
 /* Internet Archive (free server) */
 async function archiveEmbed(item, isMovie) {
   const t = String(item.title || "").replace(/["'()\[\]:!?\\\/]/g, " ").replace(/\s+/g, " ").trim();
-  const nf = { html: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#07090b;color:#e8e8ee;font-family:system-ui,sans-serif;text-align:center;padding:20px"><div><div style="font-size:2.2rem">📼</div><h3 style="margin:.4em 0">${esc(t)}</h3><p style="color:#9aa;max-width:340px;margin:0 auto 14px;line-height:1.5">Internet Archive mostly has old / public-domain films. No free copy of this title was found here. Try VIP 1 or VIP 8.</p><a href="https://archive.org/search?query=${encodeURIComponent(t)}" target="_blank" rel="noopener" style="color:#ff2a4d;font-weight:700">Search on Archive.org yourself ▸</a></div></body>` };
+  const nf = { html: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#07090b;color:#e8e8ee;font-family:system-ui,sans-serif;text-align:center;padding:20px"><div><div style="font-size:2.2rem">📼</div><h3 style="margin:.4em 0">${esc(t)}</h3><p style="color:#9aa;max-width:340px;margin:0 auto 14px;line-height:1.5">Internet Archive mostly has old / public-domain films. No free copy of this title was found here. Try VIP 1 or VIP 8.</p><a href="https://archive.org/search?query=${encodeURIComponent(t)}" target="_blank" rel="noopener" style="color:#ff2a4d;font-weight:700">Search on Archive.org yourself ▸</a></div><style>
+#sportTgl,#recentStrip,#sp,#spi,#famousStage,.mb-pill[data-go="famous"]{display:none!important}
+#tabs button:not([data-kind="anime"]):not([data-kind="cartoon"]):not([data-kind="mylist"]):not([data-kind="trending"]):not([data-kind="kidshorror"]),
+.drawer-link[data-cat]:not([data-cat="anime"]):not([data-cat="cartoon"]):not([data-cat="kidshorror"]):not([data-cat="trending"]){display:none!important}
+</style>
+<script>
+(function(){
+ function setup(){
+  var tabs=document.getElementById("tabs");
+  if(tabs){var b=document.createElement("button");b.dataset.kind="kidshorror";b.textContent="👻 Kids Horror";tabs.appendChild(b);
+}
+  var p=document.querySelector(".hero-meta"); 
+  var note=document.createElement("div");note.style.cssText="padding:8px 16px;font-size:13px;color:inherit;text-align:center";
+  note.textContent="Kids Anime • Cartoon • Kids Horror | Subtitles: English / Burmese (if available on server)";
+  var h=document.getElementById("hero");if(h&&h.parentNode)h.parentNode.insertBefore(note,h);
+  var drawer=document.querySelector('.drawer-link[data-cat="cartoon"]');
+  if(drawer){var hbtn=document.createElement("button");hbtn.className="drawer-link";hbtn.dataset.cat="kidshorror";hbtn.textContent="👻 Kids Horror";drawer.insertAdjacentElement("afterend",hbtn);hbtn.onclick=function(){document.getElementById("navDrawer").classList.remove("open");document.querySelector('#tabs [data-kind="kidshorror"]').click();};}
+
+ }
+ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",setup);else setup();
+})();
+</script>
+</body>` };
   if (!t) return nf;
   try {
     const q = `title:(${t}) AND mediatype:(movies)`;
